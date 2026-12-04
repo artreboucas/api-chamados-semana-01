@@ -1,10 +1,10 @@
-# API de chamados de suporte — Semana 01
+# API de chamados de suporte — Semana 02
 
 **Estudante:** Arthur Rebouças do Carmo
 
 ## Objetivo
 
-Criar a estrutura inicial de uma API de chamados de suporte utilizando Python, Flask e uv. Nesta primeira etapa, a API disponibiliza uma rota inicial para verificar seu funcionamento, sem cadastro de chamados ou banco de dados.
+Evoluir a API de chamados de suporte desenvolvida na Semana 01, utilizando Python, Flask e uv. Nesta etapa, é possível cadastrar, listar e consultar chamados por identificador. Os dados são armazenados em uma lista Python, em memória, sem banco de dados. Ao reiniciar o servidor, os chamados são perdidos.
 
 ## Requisitos
 
@@ -19,8 +19,6 @@ No terminal, dentro da pasta do projeto, execute:
 uv sync --locked
 ```
 
-O uv criará o ambiente virtual e instalará as dependências registradas no arquivo `uv.lock`.
-
 ## Execução
 
 Execute o comando abaixo, inclusive no GitHub Codespaces:
@@ -29,22 +27,92 @@ Execute o comando abaixo, inclusive no GitHub Codespaces:
 uv run flask --app app run --host=0.0.0.0 --port=5000
 ```
 
-## Teste da rota inicial
+A API estará disponível em `http://localhost:5000`. No Codespaces, abra a URL encaminhada da porta 5000 na aba **Ports** (Portas).
 
-Acesse `http://localhost:5000/` pelo navegador. No Codespaces, abra a URL encaminhada da porta 5000 na aba **Ports** (Portas).
+## Endpoints
 
-Também é possível testar a rota em outro terminal, mantendo o servidor em execução:
+| Método | Rota | Descrição | Status HTTP |
+| --- | --- | --- | --- |
+| GET | `/` | Verifica o funcionamento da API | 200 |
+| POST | `/chamados` | Cadastra um chamado | 201 |
+| GET | `/chamados` | Lista todos os chamados | 200 |
+| GET | `/chamados/{id}` | Consulta um chamado pelo identificador | 200 ou 404 |
+
+As respostas das operações são retornadas em JSON (`application/json`).
+
+## Exemplos de uso
+
+Com o servidor em execução, abra outro terminal (Bash, Git Bash ou Codespaces).
+
+### Verificar a rota inicial
 
 ```bash
 curl -i http://localhost:5000/
 ```
 
-A requisição `GET /` deve retornar o status HTTP `200 OK`, o cabeçalho `Content-Type: application/json` e o seguinte objeto JSON:
+Resposta: HTTP 200.
+
+```json
+{"mensagem": "API de chamados em funcionamento"}
+```
+
+### Cadastrar um chamado
+
+```bash
+curl -i -X POST http://localhost:5000/chamados \
+  -H "Content-Type: application/json" \
+  -d '{"titulo":"Impressora sem conexão","descricao":"A impressora do laboratório não aparece na rede.","solicitante":"Ana","prioridade":"media"}'
+```
+
+Resposta: HTTP 201. Exemplo para o primeiro chamado cadastrado:
 
 ```json
 {
-  "mensagem": "API de chamados em funcionamento"
+  "id": 1,
+  "titulo": "Impressora sem conexão",
+  "descricao": "A impressora do laboratório não aparece na rede.",
+  "solicitante": "Ana",
+  "prioridade": "media",
+  "status": "aberto"
 }
 ```
 
-Para encerrar o servidor, pressione `Ctrl+C` no terminal em que ele está sendo executado.
+O identificador é gerado automaticamente e cada novo chamado é armazenado sem sobrescrever os anteriores. O status inicial é sempre `aberto`.
+
+### Listar os chamados
+
+```bash
+curl -i http://localhost:5000/chamados
+```
+
+Resposta: HTTP 200 e um array JSON com todos os chamados cadastrados. Se ainda não houver chamados, o retorno será `[]`.
+
+### Consultar um chamado por identificador
+
+```bash
+curl -i http://localhost:5000/chamados/1
+```
+
+Resposta: HTTP 200 e os dados do chamado de ID 1, caso exista.
+
+Para testar um identificador inexistente (por exemplo, após cadastrar apenas um chamado):
+
+```bash
+curl -i http://localhost:5000/chamados/999
+```
+
+Resposta: HTTP 404.
+
+```json
+{"mensagem": "Chamado não encontrado"}
+```
+
+## Testes automatizados
+
+```bash
+uv run --locked python -m unittest -v
+```
+
+Os testes verificam a rota inicial, listagem vazia, cadastro de múltiplos chamados, consulta por ID, retorno 404 e o tipo de conteúdo JSON.
+
+Para encerrar o servidor, pressione `Ctrl+C`.
