@@ -1,56 +1,85 @@
 import unittest
+from app import create_app
+from test_chamados import PRIMEIRO, SEGUNDO, ATUALIZACAO
 
-from app import app, chamados
 
-
-class TestChamados(unittest.TestCase):
+class TestAPI(unittest.TestCase):
     def setUp(self):
-        chamados.clear()
-        self.client = app.test_client()
-        self.dados = {
-            "titulo": "Impressora sem conexão",
-            "descricao": "A impressora do laboratório não aparece na rede.",
-            "solicitante": "Ana",
-            "prioridade": "media",
-        }
+        self.app = create_app()
+        self.app.testing = True
+        self.client = self.app.test_client()
 
-    def tearDown(self):
-        chamados.clear()
-
-    def verificar_resposta(self, resposta, status, dados):
+    def verificar(self, resposta, status, dados):
         self.assertEqual(resposta.status_code, status)
-        self.assertEqual(resposta.mimetype, "application/json")
+        self.assertEqual(resposta.mimetype, 'application/json')
         self.assertEqual(resposta.get_json(), dados)
 
     def test_inicio(self):
-        self.verificar_resposta(self.client.get("/"), 200,
-                                {"mensagem": "API de chamados em funcionamento"})
+        self.verificar(self.client.get('/'), 200, {'mensagem': 'API de chamados em funcionamento'})
 
-    def test_listagem_vazia(self):
-        self.verificar_resposta(self.client.get("/chamados"), 200, [])
+    def test_crud_completo(self):
+        self.verificar(self.client.get('/chamados'), 200, [])
+        resposta_a = self.client.post('/chamados', json=PRIMEIRO)
+        resposta_b = self.client.post('/chamados', json=SEGUNDO)
+        a, b = resposta_a.get_json(), resposta_b.get_json()
+        self.verificar(resposta_a, 201, {**PRIMEIRO, 'id': a['id'], 'status': 'aberto'})
+        self.verificar(resposta_b, 201, {**SEGUNDO, 'id': b['id'], 'status': 'aberto'})
+        self.assertIsInstance(a['id'], int)
+        self.assertIsInstance(b['id'], int)
+        self.assertNotEqual(a['id'], b['id'])
+        rota_a, rota_b = f"/chamados/{a['id']}", f"/chamados/{b['id']}"
+        self.verificar(self.client.get('/chamados'), 200, [a, b])
+        self.verificar(self.client.get(rota_a), 200, a)
+        self.verificar(self.client.get(rota_b), 200, b)
+        atualizado = {**ATUALIZACAO, 'id': a['id']}
+        self.verificar(self.client.put(rota_a, json=ATUALIZACAO), 200, atualizado)
+        self.verificar(self.client.get(rota_a), 200, atualizado)
+        self.verificar(self.client.get(rota_b), 200, b)
+        resposta = self.client.delete(rota_a)
+        self.assertEqual(resposta.status_code, 204)
+        self.assertEqual(resposta.data, b'')
+        erro = {'mensagem': 'Chamado não encontrado'}
+        self.verificar(self.client.get(rota_a), 404, erro)
+        self.verificar(self.client.get('/chamados'), 200, [b])
+        self.verificar(self.client.put(rota_a, json=ATUALIZACAO), 404, erro)
+        self.verificar(self.client.delete(rota_a), 404, erro)
+        self.verificar(self.client.get('/chamados'), 200, [b])
+        c = self.client.post('/chamados', json=PRIMEIRO).get_json()
+        self.assertNotIn(c['id'], (a['id'], b['id']))
 
-    def test_cadastro(self):
-        resposta = self.client.post("/chamados", json=self.dados)
-        esperado = {**self.dados, "id": 1, "status": "aberto"}
-        self.verificar_resposta(resposta, 201, esperado)
-        self.verificar_resposta(self.client.get("/chamados"), 200, [esperado])
+    def test_documentacao(self):
+        self.assertEqual(self.client.get('/apidocs/').status_code, 200)
+        resposta = self.client.get('/apispec_1.json')
+        self.assertEqual(resposta.status_code, 200)
+        spec = resposta.get_json()
+        self.assertEqual(spec['swagger'], '2.0')
+        for rota, metodo, codigos in [
+            ('/', 'get', ['200']),
+            ('/chamados', 'post', ['201']),
+            ('/chamados', 'get', ['200']),
+            ('/chamados/{id}', 'get', ['200', '404']),
+            ('/chamados/{id}', 'put', ['200', '404']),
+            ('/chamados/{id}', 'delete', ['204', '404']),
+        ]:
+            operacao = spec['paths'][rota][metodo]
+            self.assertTrue(operacao.get('tags'))
+            self.assertTrue(operacao.get('summary') or operacao.get('description'))
+            for codigo in codigos:
+                self.assertTrue(operacao['responses'][codigo]['description'])
+            if '{id}' in rota:
+                self.assertTrue(any(p.get('name') == 'id' and p.get('in') == 'path' and p.get('required') and p.get('type') == 'integer' for p in operacao['parameters']))
+            if metodo in ('post', 'put'):
+                corpo = next(p for p in operacao['parameters'] if p['in'] == 'body')
+                self.assertTrue(corpo['required'])
+                nome = corpo['schema']['$ref'].split('/')[-1]
+                campos = {'titulo', 'descricao', 'solicitante', 'prioridade'}
+                if metodo == 'put':
+                    campos.add('status')
+                self.assertEqual(set(spec['definitions'][nome]['required']), campos)
+                for campo in campos:
+                    self.assertEqual(spec['definitions'][nome]['properties'][campo]['type'], 'string')
+                    self.assertIn('example', spec['definitions'][nome]['properties'][campo])
 
-    def test_multiplos_chamados_e_consulta(self):
-        primeiro = self.client.post("/chamados", json=self.dados).get_json()
-        outros_dados = {**self.dados, "titulo": "Monitor com defeito", "solicitante": "João"}
-        segundo = self.client.post("/chamados", json=outros_dados).get_json()
-        self.assertIsInstance(primeiro["id"], int)
-        self.assertIsInstance(segundo["id"], int)
-        self.assertNotEqual(primeiro["id"], segundo["id"])
-        self.verificar_resposta(self.client.get("/chamados"), 200, [primeiro, segundo])
-        self.verificar_resposta(self.client.get(f"/chamados/{primeiro['id']}"), 200, primeiro)
-        self.verificar_resposta(self.client.get(f"/chamados/{segundo['id']}"), 200, segundo)
 
-    def test_chamado_inexistente(self):
-        self.client.post("/chamados", json=self.dados)
-        self.verificar_resposta(self.client.get("/chamados/999"), 404,
-                                {"mensagem": "Chamado não encontrado"})
-
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()
