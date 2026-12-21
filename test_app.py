@@ -1,12 +1,20 @@
+import tempfile
 import unittest
+from pathlib import Path
+
 from app import create_app
+from banco import inicializar_banco
 from test_chamados import PRIMEIRO, SEGUNDO, ATUALIZACAO
 
 
 class TestAPI(unittest.TestCase):
     def setUp(self):
-        self.app = create_app()
-        self.app.testing = True
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.config = {"DATABASE": str(Path(pasta.name) / "teste.db"), "TESTING": True}
+        self.app = create_app(self.config)
+        with self.app.app_context():
+            inicializar_banco()
         self.client = self.app.test_client()
 
     def verificar(self, resposta, status, dados):
@@ -46,6 +54,22 @@ class TestAPI(unittest.TestCase):
         self.verificar(self.client.get('/chamados'), 200, [b])
         c = self.client.post('/chamados', json=PRIMEIRO).get_json()
         self.assertNotIn(c['id'], (a['id'], b['id']))
+
+    def test_persistencia_e_reinicializacao(self):
+        criado = self.client.post('/chamados', json=PRIMEIRO).get_json()
+        nova = create_app(self.config)
+        with nova.app_context():
+            inicializar_banco()  # não pode apagar registros
+        self.verificar(nova.test_client().get(f"/chamados/{criado['id']}"), 200, criado)
+
+    def test_validacao(self):
+        for corpo in ({}, [], {**PRIMEIRO, 'titulo': '  '}, {**PRIMEIRO, 'prioridade': 1}):
+            self.assertEqual(self.client.post('/chamados', json=corpo).status_code, 400)
+        self.assertEqual(self.client.post('/chamados', data='x').status_code, 400)
+        criado = self.client.post('/chamados', json=PRIMEIRO).get_json()
+        rota = f"/chamados/{criado['id']}"
+        self.assertEqual(self.client.put(rota, json=PRIMEIRO).status_code, 400)
+        self.verificar(self.client.get(rota), 200, criado)
 
     def test_documentacao(self):
         self.assertEqual(self.client.get('/apidocs/').status_code, 200)

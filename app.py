@@ -1,12 +1,33 @@
+from pathlib import Path
+
 from flask import Flask, jsonify, request
 from flasgger import Swagger
 
-from chamados import Chamados
+import banco
+import chamados
+
+CAMPOS_CADASTRO = ("titulo", "descricao", "solicitante", "prioridade")
+CAMPOS_ATUALIZACAO = CAMPOS_CADASTRO + ("status",)
 
 
-def create_app():
+def validar(dados, campos):
+    """Retorna a mensagem de erro, ou None se os dados forem válidos."""
+    if not isinstance(dados, dict):
+        return "Envie um objeto JSON válido"
+    invalidos = [
+        campo for campo in campos
+        if not isinstance(dados.get(campo), str) or not dados[campo].strip()
+    ]
+    if invalidos:
+        return "Campos obrigatórios ausentes ou inválidos: " + ", ".join(invalidos)
+    return None
+
+
+def create_app(config=None):
     app = Flask(__name__)
-    chamados = Chamados()
+    app.config["DATABASE"] = str(Path(app.instance_path) / "chamados.db")
+    app.config.update(config or {})
+    banco.registrar(app)
     app.config["SWAGGER"] = {
         "title": "API de chamados de suporte",
         "uiversion": 3,
@@ -15,7 +36,7 @@ def create_app():
         "swagger": "2.0",
         "info": {
             "title": "API de chamados de suporte",
-            "description": "CRUD de chamados em memória — Semana 03",
+            "description": "CRUD de chamados com SQLite — Semana 04",
             "version": "1.0.0",
         },
         "produces": ["application/json"],
@@ -52,6 +73,11 @@ def create_app():
                     "status": {"type": "string", "example": "aberto"},
                     "prioridade": {"type": "string", "example": "media"},
                 },
+            },
+            "Erro": {
+                "type": "object",
+                "required": ["mensagem"],
+                "properties": {"mensagem": {"type": "string", "example": "Envie um objeto JSON válido"}},
             },
             "NaoEncontrado": {
                 "type": "object",
@@ -102,8 +128,16 @@ def create_app():
             description: Chamado cadastrado com sucesso.
             schema:
               $ref: '#/definitions/Chamado'
+          400:
+            description: JSON inválido ou campo obrigatório ausente, vazio ou que não é texto.
+            schema:
+              $ref: '#/definitions/Erro'
         """
-        return jsonify(chamados.cadastrar(request.get_json())), 201
+        dados = request.get_json(silent=True)
+        erro = validar(dados, CAMPOS_CADASTRO)
+        if erro:
+            return jsonify(mensagem=erro), 400
+        return jsonify(chamados.cadastrar(banco.obter_banco(), dados)), 201
 
     @app.get("/chamados")
     def listar_chamados():
@@ -119,7 +153,7 @@ def create_app():
               items:
                 $ref: '#/definitions/Chamado'
         """
-        return jsonify(chamados.listar()), 200
+        return jsonify(chamados.listar(banco.obter_banco())), 200
 
     @app.get("/chamados/<int:id>")
     def consultar_chamado(id):
@@ -143,7 +177,7 @@ def create_app():
             schema:
               $ref: '#/definitions/NaoEncontrado'
         """
-        chamado = chamados.consultar(id)
+        chamado = chamados.consultar(banco.obter_banco(), id)
         if chamado is None:
             return nao_encontrado()
         return jsonify(chamado), 200
@@ -173,14 +207,23 @@ def create_app():
             description: Chamado atualizado com sucesso.
             schema:
               $ref: '#/definitions/Chamado'
+          400:
+            description: JSON inválido ou campo obrigatório ausente, vazio ou que não é texto.
+            schema:
+              $ref: '#/definitions/Erro'
           404:
             description: Chamado não encontrado.
             schema:
               $ref: '#/definitions/NaoEncontrado'
         """
-        if chamados.consultar(id) is None:
+        conexao = banco.obter_banco()
+        if chamados.consultar(conexao, id) is None:
             return nao_encontrado()
-        chamado = chamados.atualizar(id, request.get_json())
+        dados = request.get_json(silent=True)
+        erro = validar(dados, CAMPOS_ATUALIZACAO)
+        if erro:
+            return jsonify(mensagem=erro), 400
+        chamado = chamados.atualizar(conexao, id, dados)
         if chamado is None:
             return nao_encontrado()
         return jsonify(chamado), 200
@@ -205,7 +248,7 @@ def create_app():
             schema:
               $ref: '#/definitions/NaoEncontrado'
         """
-        if not chamados.excluir(id):
+        if not chamados.excluir(banco.obter_banco(), id):
             return nao_encontrado()
         return "", 204
 

@@ -1,47 +1,55 @@
-from itertools import count
-from threading import Lock
+"""Operações de chamados no SQLite, com SQL parametrizado."""
+
+# Maior inteiro aceito pelo SQLite; IDs acima disso não existem.
+MAIOR_ID = 2**63 - 1
 
 
-class Chamados:
-    """Armazenamento de chamados em memória durante a execução."""
+def consultar(banco, id):
+    if id > MAIOR_ID:
+        return None
+    linha = banco.execute(
+        "SELECT id, titulo, descricao, solicitante, prioridade, status "
+        "FROM chamados WHERE id = ?",
+        (id,),
+    ).fetchone()
+    return dict(linha) if linha is not None else None
 
-    def __init__(self):
-        self.registros = {}
-        self.proximo_id = count(1)
-        self.lock = Lock()
 
-    def cadastrar(self, dados):
-        with self.lock:
-            chamado = {
-                "id": next(self.proximo_id),
-                "titulo": dados["titulo"],
-                "descricao": dados["descricao"],
-                "solicitante": dados["solicitante"],
-                "prioridade": dados["prioridade"],
-                "status": "aberto",
-            }
-            self.registros[chamado["id"]] = chamado
-            return chamado.copy()
+def listar(banco):
+    linhas = banco.execute(
+        "SELECT id, titulo, descricao, solicitante, prioridade, status "
+        "FROM chamados ORDER BY id"
+    ).fetchall()
+    return [dict(linha) for linha in linhas]
 
-    def listar(self):
-        with self.lock:
-            return [chamado.copy() for chamado in self.registros.values()]
 
-    def consultar(self, id):
-        with self.lock:
-            chamado = self.registros.get(id)
-            return chamado.copy() if chamado is not None else None
+def cadastrar(banco, dados):
+    with banco:  # confirma (commit) ou desfaz em caso de erro
+        cursor = banco.execute(
+            "INSERT INTO chamados (titulo, descricao, solicitante, prioridade, status) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (dados["titulo"], dados["descricao"], dados["solicitante"],
+             dados["prioridade"], "aberto"),
+        )
+    return consultar(banco, cursor.lastrowid)
 
-    def atualizar(self, id, dados):
-        with self.lock:
-            if id not in self.registros:
-                return None
-            chamado = {"id": id, **{campo: dados[campo] for campo in (
-                "titulo", "descricao", "solicitante", "status", "prioridade"
-            )}}
-            self.registros[id] = chamado
-            return chamado.copy()
 
-    def excluir(self, id):
-        with self.lock:
-            return self.registros.pop(id, None) is not None
+def atualizar(banco, id, dados):
+    if id > MAIOR_ID:
+        return None
+    with banco:
+        cursor = banco.execute(
+            "UPDATE chamados SET titulo = ?, descricao = ?, solicitante = ?, "
+            "prioridade = ?, status = ? WHERE id = ?",
+            (dados["titulo"], dados["descricao"], dados["solicitante"],
+             dados["prioridade"], dados["status"], id),
+        )
+    return consultar(banco, id) if cursor.rowcount else None
+
+
+def excluir(banco, id):
+    if id > MAIOR_ID:
+        return False
+    with banco:
+        cursor = banco.execute("DELETE FROM chamados WHERE id = ?", (id,))
+    return cursor.rowcount > 0
